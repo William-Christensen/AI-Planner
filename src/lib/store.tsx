@@ -2,60 +2,43 @@
 
 import { useSyncExternalStore } from "react";
 import type {
-  AvailabilityRule, CalendarEvent, Course, Preferences, Task,
-} from "./core/types";
-import { DEFAULT_PREFERENCES } from "./core/types";
-import {
-  sampleAvailability, sampleCourses, sampleEvents, sampleTasks,
-} from "./sample";
+  ActiveSession, Assignment, BusyBlock, DoneSession, Profile,
+} from "./model";
 
-/** Local-mode store.
- *
- * A real adapter, not a mock: the priority engine and scheduler run against
- * exactly this data in exactly the same way they will run against Supabase
- * rows. What it does not do is persist beyond this browser or authenticate
- * anyone — which is why the UI says so, loudly, at all times.
- *
- * Kept outside React and read through useSyncExternalStore so the localStorage
- * load happens on subscribe rather than in an effect, which would cascade an
- * extra render on every mount.
- */
+/** Everything is kept in this browser's localStorage. Close the tab, come back
+ *  next week, it is all still here. Nothing is ever sent anywhere. */
 
-const KEY = "planner.local.v1";
+const KEY = "planner.v2";
 
-export interface StoreState {
-  tasks: Task[];
-  courses: Course[];
-  events: CalendarEvent[];
-  availability: AvailabilityRule[];
-  prefs: Preferences;
+export interface State {
+  profile: Profile | null;
+  unlocked: boolean;          // session-only, never persisted
+  assignments: Assignment[];
+  busy: BusyBlock[];
+  active: ActiveSession | null;
+  history: DoneSession[];
   ready: boolean;
 }
 
-function seed(ready: boolean): StoreState {
-  return {
-    tasks: sampleTasks,
-    courses: sampleCourses,
-    events: sampleEvents,
-    availability: sampleAvailability,
-    prefs: DEFAULT_PREFERENCES,
-    ready,
-  };
-}
+const EMPTY: State = {
+  profile: null, unlocked: false, assignments: [], busy: [],
+  active: null, history: [], ready: false,
+};
 
-/* The server has no storage to read, so it renders the not-ready shell. This
-   snapshot must be referentially stable or React will loop. */
-const SERVER_SNAPSHOT: StoreState = seed(false);
-
-let state: StoreState = SERVER_SNAPSHOT;
+let state: State = EMPTY;
 let loaded = false;
 const listeners = new Set<() => void>();
 
 function emit() { for (const l of listeners) l(); }
 
 function persist() {
-  try { localStorage.setItem(KEY, JSON.stringify(state)); }
-  catch { /* quota, private mode, or storage disabled */ }
+  try {
+    // `unlocked` and `ready` are runtime-only: being logged in must not survive
+    // a reload, or the passcode would be pointless.
+    const { unlocked, ready, ...rest } = state;
+    void unlocked; void ready;
+    localStorage.setItem(KEY, JSON.stringify(rest));
+  } catch { /* private mode or full disk */ }
 }
 
 function ensureLoaded() {
@@ -63,126 +46,169 @@ function ensureLoaded() {
   loaded = true;
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const saved = JSON.parse(raw) as Partial<StoreState>;
-      state = {
-        tasks: saved.tasks ?? [],
-        courses: saved.courses ?? sampleCourses,
-        events: saved.events ?? [],
-        availability: saved.availability ?? [],
-        prefs: { ...DEFAULT_PREFERENCES, ...(saved.prefs ?? {}) },
-        ready: true,
-      };
-    } else {
-      state = seed(true);
-    }
+    const saved = raw ? (JSON.parse(raw) as Partial<State>) : {};
+    state = {
+      profile: saved.profile ?? null,
+      unlocked: false,
+      assignments: saved.assignments ?? [],
+      busy: saved.busy ?? [],
+      active: saved.active ?? null,
+      history: saved.history ?? [],
+      ready: true,
+    };
   } catch {
-    state = seed(true);
+    state = { ...EMPTY, ready: true };
   }
   emit();
 }
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
+function subscribe(l: () => void) {
+  listeners.add(l);
   ensureLoaded();
-  return () => { listeners.delete(listener); };
+  return () => { listeners.delete(l); };
 }
 
-function getSnapshot(): StoreState { return state; }
-function getServerSnapshot(): StoreState { return SERVER_SNAPSHOT; }
+const getSnapshot = () => state;
+const getServerSnapshot = () => EMPTY;
 
-function commit(next: Omit<StoreState, "ready">) {
-  state = { ...next, ready: true };
+function set(next: Partial<State>) {
+  state = { ...state, ...next };
   persist();
   emit();
 }
 
-function uid(): string {
+export function uid(): string {
   return globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
 }
 
-/* ------------------------------------------------------------- mutations -- */
+/* ---------------------------------------------------------------- login --- */
 
-export function addTask(t: Partial<Task> & { title: string }) {
-  const now = new Date().toISOString();
-  const task: Task = {
-    id: uid(), description: null, courseId: null, dueAt: null, status: "todo",
-    estimatedMinutes: null, aiEstimatedMinutes: null, actualMinutes: null,
-    difficulty: 3, importance: 3, userPriority: null,
-    blockedByTaskId: null, requiresPrep: false, isExamPrep: false,
-    source: "user", sourceRef: null, dueConfidence: "verified", userEdited: true,
-    createdAt: now, updatedAt: now, completedAt: null,
-    ...t,
+export function createProfile(name: string, passcode: string) {
+  set({ profile: { name: name.trim(), passcode }, unlocked: true });
+}
+
+export function tryUnlock(passcode: string): boolean {
+  if (state.profile && state.profile.passcode === passcode) {
+    set({ unlocked: true });
+    return true;
+  }
+  return false;
+}
+
+export function lock() { set({ unlocked: false }); }
+
+/** Wipes everything, including the passcode. */
+export function resetEverything() {
+  try { localStorage.removeItem(KEY); } catch { /* ignore */ }
+  state = { ...EMPTY, ready: true };
+  emit();
+}
+
+/* ---------------------------------------------------------- assignments --- */
+
+export function addAssignment(input: {
+  title: string; estimateMinutes: number; dueAt: string; note?: string;
+}) {
+  const a: Assignment = {
+    id: uid(),
+    title: input.title.trim(),
+    estimateMinutes: input.estimateMinutes,
+    dueAt: input.dueAt,
+    percentDone: 0,
+    minutesSpent: 0,
+    createdAt: new Date().toISOString(),
+    completedAt: null,
+    note: input.note?.trim() || undefined,
   };
-  commit({ ...state, tasks: [...state.tasks, task] });
+  set({ assignments: [...state.assignments, a] });
+  return a;
 }
 
-export function updateTask(id: string, patch: Partial<Task>) {
-  commit({
-    ...state,
-    tasks: state.tasks.map((t) =>
-      t.id === id
-        ? { ...t, ...patch, userEdited: true, updatedAt: new Date().toISOString() }
-        : t),
+export function updateAssignment(id: string, patch: Partial<Assignment>) {
+  set({
+    assignments: state.assignments.map((a) => {
+      if (a.id !== id) return a;
+      const next = { ...a, ...patch };
+      if (next.percentDone >= 100 && !next.completedAt) {
+        next.percentDone = 100;
+        next.completedAt = new Date().toISOString();
+      }
+      if (next.percentDone < 100) next.completedAt = null;
+      return next;
+    }),
   });
 }
 
-export function deleteTask(id: string) {
-  commit({ ...state, tasks: state.tasks.filter((t) => t.id !== id) });
+export function deleteAssignment(id: string) {
+  set({
+    assignments: state.assignments.filter((a) => a.id !== id),
+    active: state.active?.assignmentId === id ? null : state.active,
+  });
 }
 
-export function completeTask(id: string, actualMinutes?: number) {
-  const now = new Date().toISOString();
-  commit({
-    ...state,
-    tasks: state.tasks.map((t) =>
-      t.id === id
+/* ------------------------------------------------------------ busy time --- */
+
+export function addBusy(block: Omit<BusyBlock, "id">) {
+  set({ busy: [...state.busy, { ...block, id: uid() }] });
+}
+
+export function deleteBusy(id: string) {
+  set({ busy: state.busy.filter((b) => b.id !== id) });
+}
+
+/* ------------------------------------------------------------- sessions --- */
+
+export function startSession(assignmentId: string, plannedMinutes: number) {
+  set({
+    active: {
+      assignmentId,
+      plannedMinutes,
+      startedAt: new Date().toISOString(),
+    },
+  });
+}
+
+export function cancelSession() { set({ active: null }); }
+
+/** Finish the session you started and record how far along you now are. */
+export function finishSession(percentAfter: number, minutesOverride?: number) {
+  const active = state.active;
+  if (!active) return;
+  const a = state.assignments.find((x) => x.id === active.assignmentId);
+  const endedAt = new Date();
+  const minutes = minutesOverride ?? Math.max(
+    1,
+    Math.round((endedAt.getTime() - Date.parse(active.startedAt)) / 60_000),
+  );
+
+  const done: DoneSession = {
+    id: uid(),
+    assignmentId: active.assignmentId,
+    startedAt: active.startedAt,
+    endedAt: endedAt.toISOString(),
+    minutes,
+    percentBefore: a?.percentDone ?? 0,
+    percentAfter,
+  };
+
+  const pct = Math.max(0, Math.min(100, Math.round(percentAfter)));
+  set({
+    active: null,
+    history: [...state.history, done],
+    assignments: state.assignments.map((x) =>
+      x.id === active.assignmentId
         ? {
-            ...t,
-            status: t.status === "done" ? "todo" : "done",
-            completedAt: t.status === "done" ? null : now,
-            actualMinutes: actualMinutes ?? t.actualMinutes,
-            updatedAt: now,
+            ...x,
+            percentDone: pct,
+            minutesSpent: x.minutesSpent + minutes,
+            completedAt: pct >= 100 ? endedAt.toISOString() : null,
           }
-        : t),
-  });
-}
-
-export function setPrefs(patch: Partial<Preferences>) {
-  commit({ ...state, prefs: { ...state.prefs, ...patch } });
-}
-
-export function reseed() { commit(seed(true)); }
-
-export function clearAll() {
-  commit({
-    tasks: [], courses: sampleCourses, events: [], availability: [],
-    prefs: DEFAULT_PREFERENCES,
+        : x),
   });
 }
 
 /* ------------------------------------------------------------------ hook -- */
 
-export interface StoreApi extends StoreState {
-  addTask: typeof addTask;
-  updateTask: typeof updateTask;
-  deleteTask: typeof deleteTask;
-  completeTask: typeof completeTask;
-  setPrefs: typeof setPrefs;
-  reseed: typeof reseed;
-  clearAll: typeof clearAll;
-}
-
-export function useStore(): StoreApi {
-  const snap = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-  return {
-    ...snap,
-    addTask, updateTask, deleteTask, completeTask, setPrefs, reseed, clearAll,
-  };
-}
-
-/** Kept so the layout has one obvious place to swap in a Supabase-backed
- *  provider later. Deliberately does no work today. */
-export function StoreProvider({ children }: { children: React.ReactNode }) {
-  return <>{children}</>;
+export function useStore(): State {
+  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }

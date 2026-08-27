@@ -1,12 +1,9 @@
 import type { Metadata } from "next";
 import { Bricolage_Grotesque, IBM_Plex_Mono, Source_Sans_3 } from "next/font/google";
 import "./globals.css";
-import { StoreProvider } from "@/lib/store";
 import { Nav } from "@/components/Nav";
-import { ModeBanner } from "@/components/ModeBanner";
+import { Lock } from "@/components/Lock";
 
-/* Self-hosted at build time by next/font, so there is no render-blocking
-   request to Google and no layout shift. */
 const display = Bricolage_Grotesque({
   subsets: ["latin"], weight: ["600", "700"], variable: "--font-display-src",
 });
@@ -19,24 +16,17 @@ const mono = IBM_Plex_Mono({
 
 export const metadata: Metadata = {
   title: "Planner",
-  description:
-    "Knows what you have to do, when you can actually do it, and what to start now.",
+  description: "Track your assignments, work in short sessions, see what is due soonest.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html
-      lang="en"
-      className={`${display.variable} ${body.variable} ${mono.variable}`}
-    >
+    <html lang="en" className={`${display.variable} ${body.variable} ${mono.variable}`}>
       <body className="min-h-screen">
-        <StoreProvider>
-          <ModeBanner />
-          <div className="mx-auto flex max-w-6xl flex-col gap-6 px-5 py-6 md:flex-row md:gap-8 md:py-8">
-            <Nav />
-            <main className="min-w-0 flex-1">{children}</main>
-          </div>
-        </StoreProvider>
+        <Lock>
+          <Nav />
+          <main className="mx-auto max-w-3xl px-5 py-6">{children}</main>
+        </Lock>
       </body>
     </html>
   );

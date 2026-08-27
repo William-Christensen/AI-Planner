@@ -1,30 +1,27 @@
 # Planner
 
-An AI college planner that answers one question: **given everything I have going on,
-what should I work on right now?**
+An assignment tracker that tells you what to work on, runs short work sessions, and
+keeps track of how far through each thing you actually are.
 
-It ranks work by whether it still *fits* in the time you actually have — not by
-deadline order — and builds a day around your real calendar.
+**No API keys. No accounts. No server.** Everything is stored in your own browser.
 
-## Status
+## What it does
 
-| Phase | State |
-|---|---|
-| 1 · Project setup (Next.js, TypeScript, Tailwind, Vitest) | Done |
-| 2 · Database schema + Row Level Security | Written, not yet applied to a project |
-| 3 · Task system (create, edit, delete, complete) | Done, local mode |
-| 4 · Priority engine | Done, 30 tests passing |
-| 5 · Availability + scheduling engine | Done, tested |
-| 6 · AI planning (estimation, triage, tutor) | Not started |
-| 7 · Image upload → tasks | Done. Study guides not started |
-| 8–11 · Calendar, Gmail, Canvas, Slack | Not started — each needs credentials |
-| 12 · Location and travel | Not started |
-| 13–15 · Learning, notifications, polish | Not started |
+- **Lock screen** — a name and a 4-digit code so your list is yours on a shared computer.
+- **Add assignments** — a name, a slider for how long you think it will take, and a due date.
+- **Colour coding** — due soonest is red, plenty of time is green, and everything in
+  between shades through amber. The colour also accounts for how much work is left, so a
+  big untouched assignment turns red earlier than a small one due the same day.
+- **Get to work** — it picks the most urgent thing and asks whether a set number of
+  minutes, starting now, works for you. Say yes and a timer runs.
+- **Progress** — when you stop, it asks whether you finished the whole thing or how much
+  is done now. A percentage bar on each assignment follows your answer.
+- **Busy times** — the hours each week you cannot work. It warns you when there is not
+  enough free time left before something is due.
+- **It remembers** — including mid-session. Close the tab in the middle of working, come
+  back tomorrow, and it will ask how far you got.
 
-Nothing above is faked. Anything marked "not started" is absent from the UI or
-labelled "Not connected" — there are no mock buttons that pretend to work.
-
-## Running it
+## Running it on your computer
 
 ```bash
 npm install
@@ -36,90 +33,45 @@ npm run dev
 
 Then open http://localhost:3210.
 
-With no environment variables set, the app runs in **local mode**: the real priority
-engine, the real scheduler, the real UI, seeded with sample coursework, stored in your
-browser. A banner says so at all times. This is a working development mode, not a demo
-of features that do not exist.
-
 ```bash
 npm test
 ```
 
-## How the ranking works
+## Where your data lives
 
-Not a deadline sort. Each task is scored on:
+In `localStorage` under the key `planner.v2`, in whichever browser you used. It is never
+sent anywhere — there is no server to send it to. Clearing your browser data clears your
+assignments, so it is worth knowing that.
 
-- **pressure** — work remaining ÷ study hours actually left before the deadline, where
-  "actually left" means after calendar events, unavailable blocks, and your stated
-  realistic focus hours. This is the term that makes a 3-hour task due tomorrow outrank
-  a 10-minute task due tonight.
-- **urgency** — time to deadline, rising sharply inside the last day.
-- **importance** — course importance and task importance.
-- **difficulty** — hard work is pulled earlier, because it suffers most when rushed.
-- **blocking** — a task that others wait on inherits their urgency.
-- **exam prep / needs prep** — scheduled ahead of the deadline rather than against it.
-- **overdue** — dominates, ordered shortest-first so you can dig out.
+The 4-digit code is a lock on a notebook, **not real security**. It stops someone casually
+opening your list; it is stored in plain text and anyone who knows browser dev tools could
+read past it. Don't reuse a code you use for anything important.
 
-Every term produces a sentence the UI shows the user. If the engine cannot explain a
-ranking, that is a bug.
+Because each browser has its own storage, your phone and your laptop keep separate lists.
+Same-list-everywhere needs accounts and a database.
 
-The scheduler never compresses an estimate to make work fit. If five hours of work face
-three hours of time, it schedules three and reports the rest as overflow.
+## How the colours are worked out
+
+`urgency()` in `src/lib/model.ts` returns 0 (calm) to 1 (panic), from the larger of:
+
+- **closeness** — how near the deadline is, saturating about a week out.
+- **pressure** — how much of the remaining usable time the remaining work would eat.
+
+That second term is why a six-hour assignment due Friday can be redder than a ten-minute
+one due tomorrow. `colorFor()` maps that onto a hue from green (140) to red (0).
 
 ## Layout
 
 ```
-src/lib/core/        pure engine — no I/O, no framework, fully tested
-  types.ts           domain types
-  availability.ts    free-window maths
-  priority.ts        scoring and explanations
-  schedule.ts        day plan generation
-  core.test.ts       30 tests
-src/lib/store.tsx    local-mode data adapter
-src/lib/sample.ts    seed coursework
-src/app/             routes
-src/components/      shared UI
-supabase/schema.sql  tables, indexes, RLS, triggers
-docs/architecture.md the design and why
+src/lib/model.ts       all the logic — urgency, colours, busy times, sessions
+src/lib/model.test.ts  24 tests
+src/lib/store.tsx      localStorage, the only place data is written
+src/components/Lock    the code screen
+src/app/page.tsx       home: the colour-coded list
+src/app/add            add an assignment
+src/app/work           the session flow
+src/app/busy           times you cannot work
 ```
 
-`src/lib/core` has no knowledge of Canvas, Gmail, Slack, React, or Supabase. That is
-deliberate: it is the part worth testing, and it must keep working when an integration
-does not.
-
-## What you have to configure
-
-See `.env.example` for the full list with links. Nothing is hard-coded.
-
-**To turn on accounts and sync:** create a Supabase project, run `supabase/schema.sql`
-in its SQL editor, and put the project URL and anon key in `.env.local`.
-
-**To turn on image reading:** set **one** AI key in `.env.local`.
-
-- `GEMINI_API_KEY` — free, from aistudio.google.com, needs only a Google account.
-  Checked first, because it costs nothing.
-- `ANTHROPIC_API_KEY` — paid alternative, from console.anthropic.com.
-
-Both go through the same `readImageAsJson()` interface in `src/lib/ai/providers.ts`,
-so switching provider is a key change, not a code change. With neither set, the Upload
-page disables itself and explains why — it never fabricates a result.
-
-**To turn on an integration:** each needs its own credentials, listed in `.env.example`.
-Canvas is by far the easiest — a personal access token, no OAuth. Slack is the hardest
-and may not be possible at all on a school-managed workspace.
-
-## Deploying
-
-1. Push to GitHub.
-2. Import the repo in Vercel; it detects Next.js automatically.
-3. Add every variable from `.env.example` in Vercel's project settings.
-4. In Supabase, set Site URL and Redirect URLs to your Vercel domain.
-
-## Privacy
-
-- OAuth only. The app never asks for a third-party password.
-- Tokens live in a table the browser cannot read; the client sees a status view with no
-  token columns.
-- RLS on every user table — the anon key can only ever act as the signed-in user.
-- Location is optional, coarse, and never stored as a trail.
-- Email and message bodies are analysed in flight, not retained.
+`model.ts` is plain functions with no React and no storage, which is why it can be tested
+properly.
