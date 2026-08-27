@@ -23,6 +23,7 @@ export default function UploadsPage() {
   const store = useStore();
   const fileRef = useRef<HTMLInputElement>(null);
   const [configured, setConfigured] = useState<boolean | null>(null);
+  const [providerName, setProviderName] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [hint, setHint] = useState("");
   const [phase, setPhase] = useState<Phase>("idle");
@@ -35,7 +36,11 @@ export default function UploadsPage() {
     let alive = true;
     fetch("/api/images/analyze")
       .then((r) => r.json())
-      .then((d: { configured: boolean }) => { if (alive) setConfigured(d.configured); })
+      .then((d: { configured: boolean; provider: string | null }) => {
+        if (!alive) return;
+        setConfigured(d.configured);
+        setProviderName(d.provider);
+      })
       .catch(() => { if (alive) setConfigured(false); });
     return () => { alive = false; };
   }, []);
@@ -100,7 +105,7 @@ export default function UploadsPage() {
         </h1>
         <p className="text-sm" style={{ color: "var(--color-ink-2)" }}>
           Photograph a worksheet, a syllabus, or the board. Nothing is added to your list until
-          you approve it.
+          you approve it.{providerName ? ` Reading is done by ${providerName}.` : ""}
         </p>
       </header>
 
@@ -113,8 +118,9 @@ export default function UploadsPage() {
             color: "var(--color-warn)",
           }}
         >
-          Image reading is switched off because there is no <code>ANTHROPIC_API_KEY</code>. Add one
-          to <code>.env.local</code> and restart the dev server. Everything else on this page works.
+          Image reading is switched off because no AI key is set. Get a free one at{" "}
+          <strong>aistudio.google.com</strong>, put it in <code>.env.local</code> as{" "}
+          <code>GEMINI_API_KEY=...</code>, and restart the dev server. Everything else here works.
         </div>
       )}
 

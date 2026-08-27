@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { AiNotConfiguredError, isAiConfigured } from "@/lib/ai/client";
+import { AiNotConfiguredError, activeProvider, isAiConfigured } from "@/lib/ai/provider";
+import { describeAiError } from "@/lib/ai/errors";
 import {
   checkImage, extractTasksFromImage, toDraftTasks,
 } from "@/lib/ai/images";
@@ -11,7 +12,11 @@ export const maxDuration = 60;
 /** GET tells the client whether the feature is available, so the UI can hide or
  *  explain itself rather than failing at the moment of use. */
 export function GET() {
-  return NextResponse.json({ configured: isAiConfigured() });
+  const p = activeProvider();
+  return NextResponse.json({
+    configured: p !== null,
+    provider: p ? p.label : null,
+  });
 }
 
 export async function POST(req: Request) {
@@ -20,7 +25,8 @@ export async function POST(req: Request) {
       {
         error: "not_configured",
         message:
-          "Image reading needs an Anthropic API key. Add ANTHROPIC_API_KEY to .env.local and restart the server.",
+          "Image reading needs an AI key. Add GEMINI_API_KEY (free at aistudio.google.com) " +
+          "to .env.local and restart the server.",
       },
       { status: 503 },
     );
@@ -75,10 +81,7 @@ export async function POST(req: Request) {
     }
     // Never leak provider internals to the browser; log server-side instead.
     console.error("image analysis failed:", err);
-    const message =
-      err instanceof Error && /rate|429/i.test(err.message)
-        ? "The AI service is busy. Try again in a moment."
-        : "Could not read that image. Try a clearer, better-lit photo.";
-    return NextResponse.json({ error: "analysis_failed", message }, { status: 502 });
+    const { failure, message } = describeAiError(err);
+    return NextResponse.json({ error: failure, message }, { status: 502 });
   }
 }

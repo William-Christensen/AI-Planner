@@ -15,8 +15,8 @@ deadline order — and builds a day around your real calendar.
 | 3 · Task system (create, edit, delete, complete) | Done, local mode |
 | 4 · Priority engine | Done, 30 tests passing |
 | 5 · Availability + scheduling engine | Done, tested |
-| 6 · AI planning (estimation, triage, tutor) | Not started — needs `ANTHROPIC_API_KEY` |
-| 7 · Image upload + study guides | Not started |
+| 6 · AI planning (estimation, triage, tutor) | Not started |
+| 7 · Image upload → tasks | Done. Study guides not started |
 | 8–11 · Calendar, Gmail, Canvas, Slack | Not started — each needs credentials |
 | 12 · Location and travel | Not started |
 | 13–15 · Learning, notifications, polish | Not started |
@@ -94,7 +94,15 @@ See `.env.example` for the full list with links. Nothing is hard-coded.
 **To turn on accounts and sync:** create a Supabase project, run `supabase/schema.sql`
 in its SQL editor, and put the project URL and anon key in `.env.local`.
 
-**To turn on the AI features:** add `ANTHROPIC_API_KEY` from console.anthropic.com.
+**To turn on image reading:** set **one** AI key in `.env.local`.
+
+- `GEMINI_API_KEY` — free, from aistudio.google.com, needs only a Google account.
+  Checked first, because it costs nothing.
+- `ANTHROPIC_API_KEY` — paid alternative, from console.anthropic.com.
+
+Both go through the same `readImageAsJson()` interface in `src/lib/ai/providers.ts`,
+so switching provider is a key change, not a code change. With neither set, the Upload
+page disables itself and explains why — it never fabricates a result.
 
 **To turn on an integration:** each needs its own credentials, listed in `.env.example`.
 Canvas is by far the easiest — a personal access token, no OAuth. Slack is the hardest

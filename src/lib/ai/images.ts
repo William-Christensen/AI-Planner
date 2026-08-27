@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { MODEL, getClient } from "./client";
+import { readImageAsJson } from "./providers";
 import type { Confidence, Task } from "@/lib/core/types";
 
 /* ---------------------------------------------------------------- input --- */
@@ -107,34 +106,15 @@ export interface ExtractOptions {
 }
 
 export async function extractTasksFromImage(opts: ExtractOptions): Promise<Extraction> {
-  const client = getClient();
   const today = (opts.now ?? new Date()).toISOString().slice(0, 10);
 
-  const response = await client.messages.parse({
-    model: MODEL,
-    max_tokens: 8000,
+  return readImageAsJson({
+    base64: opts.base64,
+    mediaType: opts.mediaType,
     system: SYSTEM,
-    thinking: { type: "adaptive" },
-    messages: [
-      {
-        role: "user",
-        content: [
-          {
-            type: "image",
-            source: { type: "base64", media_type: opts.mediaType, data: opts.base64 },
-          },
-          { type: "text", text: userPrompt(today, opts.hint) },
-        ],
-      },
-    ],
-    output_config: { format: zodOutputFormat(Extraction) },
+    prompt: userPrompt(today, opts.hint),
+    schema: Extraction,
   });
-
-  const parsed = response.parsed_output;
-  if (!parsed) {
-    throw new Error("The model did not return a readable result. Try a clearer photo.");
-  }
-  return parsed;
 }
 
 /* -------------------------------------------------------------- mapping --- */
