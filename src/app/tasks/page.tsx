@@ -209,7 +209,8 @@ function TaskDialog({
         >
           <Field label="Task">
             <input
-              autoFocus required value={title} onChange={(e) => setTitle(e.target.value)}
+              type="text" autoFocus required value={title}
+              onChange={(e) => setTitle(e.target.value)}
               className="w-full rounded-sm border px-2.5 py-1.5"
               style={{ background: "var(--color-paper)", borderColor: "var(--color-rule)" }}
             />
